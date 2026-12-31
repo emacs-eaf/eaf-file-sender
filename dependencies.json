@@ -1,22 +1,28 @@
 {
   "pacman": [
-    "python-qrcode"
+    "python-qrcode",
+    "python-pillow"
   ],
   "emerge": [
-    "dev-python/qrcode"
+    "dev-python/qrcode",
+    "dev-python/pillow"
   ],
   "apt": [
     "python3-qrcode"
   ],
   "dnf": [
-    "python3-qrcode"
+    "python3-qrcode",
+    "python3-pillow"
   ],
   "pkg": [
-    "py38-qrcode"
+    "textproc/py-qrcode"
   ],
   "pip": {
     "win32": [
-      "qrcode"
+      "qrcode[pil]"
+    ],
+    "darwin": [
+      "qrcode[pil]"
     ]
   }
 }
