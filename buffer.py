@@ -21,14 +21,13 @@
 
 import http.server as BaseHTTPServer
 import os
+import secrets
 import shutil
-import socket
 import threading
 from urllib.parse import quote
 
 from core.buffer import Buffer
 from core.utils import *
-from PyQt6 import QtCore, QtGui
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
@@ -40,6 +39,10 @@ class AppBuffer(Buffer):
 
         self.add_widget(FileTransferWidget(url, self.theme_foreground_color))
 
+    def destroy_buffer(self):
+        self.buffer_widget.stop_server()
+        super().destroy_buffer()
+
     @interactive
     def update_theme(self):
         super().update_theme()
@@ -48,21 +51,28 @@ class AppBuffer(Buffer):
 
 class SimpleHTTPRequestHandler(BaseHTTPServer.BaseHTTPRequestHandler):
 
+    def log_request(self, *args):
+        # The request URL contains the private download link.
+        pass
+
     def do_GET(self):
-        global local_file_path
+        if self.path != self.server.download_path:
+            self.send_error(404)
+            return
 
         try:
-
-            with open(local_file_path, 'rb') as f:
+            with open(self.server.file_path, 'rb') as f:
                 self.send_response(200)
                 self.send_header("Content-Type", 'application/octet-stream')
-                self.send_header("Content-Disposition", 'attachment; filename="{}"'.format(quote(os.path.basename(local_file_path))))
+                name = quote(os.path.basename(self.server.file_path))
+                self.send_header("Content-Disposition", f"attachment; filename=\"{name}\"; filename*=UTF-8''{name}")
                 fs = os.fstat(f.fileno())
                 self.send_header("Content-Length", str(fs.st_size))
                 self.end_headers()
                 shutil.copyfileobj(f, self.wfile)
-        except socket.error:
-            # Don't need handle socket error.
+        except (FileNotFoundError, IsADirectoryError, PermissionError):
+            self.send_error(404)
+        except ConnectionError:
             pass
 
 class FileTransferWidget(QWidget):
@@ -107,28 +117,25 @@ class FileTransferWidget(QWidget):
         self.qrcode_label.setPixmap(get_qrcode_pixmap(address))
 
     def start_server(self, filename):
-        global local_file_path
-
-        local_file_path = filename
-
-        self.port = get_free_port()
         self.local_ip = get_local_ip()
-        self.set_address("http://{0}:{1}/{2}".format(self.local_ip, self.port, filename))
+        self.server = BaseHTTPServer.ThreadingHTTPServer((self.local_ip, 0), SimpleHTTPRequestHandler)
+        self.server.file_path = filename
+        self.server.download_path = '/' + secrets.token_urlsafe(24)
+        self.port = self.server.server_port
+        try:
+            self.set_address(f"http://{self.local_ip}:{self.port}{self.server.download_path}")
+        except Exception:
+            self.server.server_close()
+            raise
 
-        self.sender_thread = threading.Thread(target=self.run_http_server, name='LoopThread')
+        self.sender_thread = threading.Thread(target=self.server.serve_forever,
+                                              kwargs={'poll_interval': 0.1}, daemon=True)
         self.sender_thread.start()
 
-    def run_http_server(self):
-        httpd = BaseHTTPServer.HTTPServer(('', self.port), SimpleHTTPRequestHandler)
-        httpd.serve_forever()
-
-    def destroy_buffer(self):
-        global local_file_path
-
-        message_to_emacs("Stop file sender server: http://{0}:{1}/{2}".format(self.local_ip, self.port, local_file_path))
-        self.sender_thread.stop()
-
-        super().destroy_buffer()
+    def stop_server(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.sender_thread.join()
 
     def change_color(self, background_color, foreground_color):
         self.setStyleSheet("background-color: {};".format(background_color))
